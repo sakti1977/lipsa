@@ -248,8 +248,24 @@ def search_command(
     if min_reactions:
         filters.min_reactions = min_reactions
 
-    # === 5. Create Job + Run (now with data_source and purpose) ===
+    # === 5. Handle dry runs before opening a database session. ===
+    # A dry run must not create a job/run or leave a run stuck as "running".
+    if dry_run and data_source == DataSourceType.PUBLIC_SCRAPE:
+        console.print("[yellow]--dry-run enabled[/yellow] — no provider call will be made.")
+        estimated = min(max_results * 2, 2000)
+        console.print(f"Estimated records to fetch: ~{estimated}")
+        console.print(f"Data source: {data_source.value}")
+        console.print(f"Purpose: {purpose}")
+        console.print("[green]Dry run complete. No data was collected.[/green]")
+        return
+
+    # Resolve the provider before writing job/run records so invalid providers
+    # cannot leave a committed job with a permanently-running run.
+    backend = get_backend(provider) if data_source == DataSourceType.PUBLIC_SCRAPE else None
+
+    # === 6. Create Job + Run (now with data_source and purpose) ===
     session = get_session()
+    run = None
     try:
         job = create_search_job(
             session,
@@ -273,17 +289,7 @@ def search_command(
 
         # === 6. Execute scraper (only for public_scrape for now) ===
         if data_source == DataSourceType.PUBLIC_SCRAPE:
-            backend = get_backend(provider)
-
-            if dry_run:
-                console.print("[yellow]--dry-run enabled[/yellow] — no provider call will be made.")
-                estimated = min(max_results * 2, 2000)
-                console.print(f"Estimated records to fetch: ~{estimated}")
-                console.print(f"Data source: {data_source.value}")
-                console.print(f"Purpose: {purpose}")
-                console.print("[green]Dry run complete. No data was collected.[/green]")
-                raise typer.Exit(0)
-
+            assert backend is not None
             with Progress(
                 SpinnerColumn(),
                 TextColumn("[progress.description]{task.description}"),
@@ -354,6 +360,13 @@ def search_command(
         )
 
     except Exception as e:
+        if run is not None:
+            try:
+                session.rollback()
+                finish_job_run(session, run.id, status="failed", error_message=str(e))
+                session.commit()
+            except Exception:
+                session.rollback()
         console.print(f"[bold red]Search failed:[/bold red] {e}")
         audit_log_event(event_type="search_failed", details={"query": query, "error": str(e)})
         raise typer.Exit(code=1) from None
@@ -1204,13 +1217,11 @@ config_app = typer.Typer(help="Configuration and secrets (tokens, etc.)")
 
 
 @config_app.command("set-token")
-def set_token(
-    provider: str = typer.Argument(..., help="Provider name (e.g. apify)"),
-    token: str = typer.Argument(..., help="API token / key"),
-) -> None:
+def set_token(provider: str = typer.Argument(..., help="Provider name (e.g. apify)")) -> None:
     """Store a provider API token securely using the system keyring."""
     from lipsa.config import set_provider_token
 
+    token = typer.prompt("API token", hide_input=True, confirmation_prompt=True)
     set_provider_token(provider.lower(), token)
     console.print(f"[green][OK] Token for '{provider}' stored securely in your OS keyring.[/green]")
 

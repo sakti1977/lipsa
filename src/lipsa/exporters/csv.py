@@ -56,6 +56,7 @@ class CSVExporter(BaseExporter):
                 row = self._prepare_record(post)
                 # Flatten some nested structures for CSV friendliness
                 row = self._flatten_for_csv(row)
+                row = {key: self._escape_csv_formula(value) for key, value in row.items()}
                 writer.writerow(row)
 
         return ExportResult(

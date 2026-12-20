@@ -51,7 +51,7 @@ def require_apify_token() -> str:
     if not token:
         raise RuntimeError(
             "Apify API token not found.\n"
-            "Set it with:  lipsa config set-token apify YOUR_TOKEN\n"
+            "Set it with:  lipsa config set-token apify\n"
             "Or use the keyring directly for your OS."
         )
     return token

@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from lipsa.models.post import Post as PostSchema
@@ -126,6 +126,17 @@ def delete_search_job(session: Session, job_id: str) -> bool:
     job = session.get(SearchJobModel, job_id)
     if not job:
         return False
+
+    # Posts and runs have nullable foreign keys but no delete cascade. Remove
+    # stored content explicitly so deleting a job actually honors retention requests.
+    session.execute(delete(PostModel).where(PostModel.job_id == job_id))
+
+    # Keep the immutable audit history, but detach it from the deleted job.
+    audit_events = session.execute(
+        select(AuditEventModel).where(AuditEventModel.job_id == job_id)
+    ).scalars()
+    for event in audit_events:
+        event.job_id = None
 
     # Delete associated runs first
     runs = session.execute(select(JobRunModel).where(JobRunModel.job_id == job_id)).scalars().all()

@@ -52,8 +52,13 @@ class ExcelExporter(BaseExporter):
             )
             row += 1
             for key, value in job_metadata.items():
-                ws.cell(row=row, column=1, value=key)
-                ws.cell(row=row, column=2, value=str(value))
+                key_cell = ws.cell(row=row, column=1, value=key)
+                if self._is_formula_like(key):
+                    key_cell.data_type = "s"
+                metadata_value = str(value)
+                value_cell = ws.cell(row=row, column=2, value=metadata_value)
+                if self._is_formula_like(metadata_value):
+                    value_cell.data_type = "s"
                 row += 1
             row += 1  # blank row
 
@@ -98,9 +103,11 @@ class ExcelExporter(BaseExporter):
             data = self._prepare_record(post)
             for col, header in enumerate(headers, 1):
                 value = data.get(header, "")
-                if isinstance(value, (list, dict)):
+                if not isinstance(value, (str, int, float, bool, type(None))):
                     value = str(value)
-                ws.cell(row=row, column=col, value=value)
+                cell = ws.cell(row=row, column=col, value=value)
+                if self._is_formula_like(value):
+                    cell.data_type = "s"
             row += 1
 
         # Auto-adjust column widths (basic)

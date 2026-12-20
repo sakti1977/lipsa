@@ -70,3 +70,18 @@ class BaseExporter(ABC):
             data["posted_at"] = str(data["posted_at"])
 
         return data
+
+    @staticmethod
+    def _is_formula_like(value: Any) -> bool:
+        """Return whether text could be evaluated as a spreadsheet formula."""
+        if not isinstance(value, str):
+            return False
+        candidate = value.lstrip(" \t\r\n\v\f\x00")
+        return candidate.startswith(("=", "+", "-", "@"))
+
+    @classmethod
+    def _escape_csv_formula(cls, value: Any) -> Any:
+        """Prefix formula-like strings so spreadsheet apps import them as text."""
+        if cls._is_formula_like(value):
+            return f"'{value}"
+        return value

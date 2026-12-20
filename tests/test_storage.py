@@ -9,8 +9,15 @@ from pydantic import HttpUrl
 
 from lipsa.models.post import Filters, Post
 from lipsa.storage.db import get_engine, get_session
-from lipsa.storage.models import Base
-from lipsa.storage.repositories import bulk_upsert_posts, create_search_job, upsert_post
+from lipsa.storage.models import AuditEventModel, Base, JobRunModel, PostModel, SearchJobModel
+from lipsa.storage.repositories import (
+    bulk_upsert_posts,
+    create_job_run,
+    create_search_job,
+    delete_search_job,
+    record_audit_event,
+    upsert_post,
+)
 
 
 @pytest.fixture(scope="function")
@@ -111,3 +118,33 @@ def test_create_search_job_and_run(db_session):
 
     assert run.status == "success"
     assert run.posts_collected == 87
+
+
+def test_delete_search_job_removes_content_and_preserves_audit(db_session):
+    job = create_search_job(
+        db_session,
+        name="Retention test",
+        query="test query",
+        filters_json={},
+        disclaimer_version="test-version",
+        purpose="Retention behavior test",
+    )
+    run = create_job_run(db_session, job_id=job.id, provider_used="test")
+    post, _ = upsert_post(db_session, make_sample_post("retention-post"), job.id, run.id)
+    audit_event = record_audit_event(
+        db_session,
+        event_type="test_event",
+        job_id=job.id,
+        details={"retention_test": True},
+    )
+    db_session.commit()
+
+    assert delete_search_job(db_session, job.id) is True
+    db_session.commit()
+
+    assert db_session.get(PostModel, post.id) is None
+    assert db_session.get(JobRunModel, run.id) is None
+    assert db_session.get(SearchJobModel, job.id) is None
+    retained_event = db_session.get(AuditEventModel, audit_event.id)
+    assert retained_event is not None
+    assert retained_event.job_id is None
